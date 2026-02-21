@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IVAO TOD Calculator</title>
+    <style>
+        body {
+            text-align: center;
+            padding: 20px;
+            font-family: 'Poppins', sans-serif;
+            background-color: #f4f7fc;
+        }
+        .container {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0px 6px 15px rgba(0, 0, 0, 0.15);
+            display: inline-block;
+            max-width: 450px;
+            width: 100%;
+        }
+        input, button {
+            padding: 12px;
+            margin: 12px 0;
+            width: 100%;
+            text-align: center;
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            font-size: 18px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            cursor: pointer;
+            border: none;
+            transition: 0.3s;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        #result, #weather {
+            margin-top: 20px;
+            font-size: 18px;
+        }
+        #todResult {
+            margin-top: 25px;
+            font-size: 42px;
+            font-weight: bold;
+            color: #d9534f;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>IVAO TOD Calculator</h2>
+        
+        <input type="text" id="callsign" placeholder="Enter Callsign" oninput="this.value = this.value.toUpperCase()" onkeypress="handleKeyPress(event, 'targetFL')">
+        <input type="text" id="targetFL" placeholder="Target FL (e.g. FL160)" oninput="formatFLInput()" onkeypress="handleKeyPress(event, 'calculateBtn')">
+        <button id="calculateBtn">Calculate</button>
+        <div style="margin-top:10px; text-align:left;">
+    <label>
+        <input type="radio" name="calcMethod" value="threeToOne" checked>
+        3:1 Rule (Standard)
+    </label><br>
+    <label>
+        <input type="radio" name="calcMethod" value="gsBased">
+        Ground Speed Based
+    </label>
+</div>
+        <div id="result"></div>
+        <div id="todResult"></div>
+        <div id="weather"></div>
+    </div>
+
+    <script>
+        function handleKeyPress(event, nextField) {
+            if (event.key === 'Enter') {
+                if (nextField === 'calculateBtn') {
+                    calculateTOD();
+                } else {
+                    document.getElementById(nextField).focus();
+                }
+            }
+        }
+
+        function formatFLInput() {
+            let inputField = document.getElementById("targetFL");
+            let value = inputField.value.replace(/\D/g, ''); // 숫자만 추출
+            inputField.value = value ? `FL${value}` : ''; // "FL" 붙이기
+        }
+
+        async function fetchPilotData() {
+            try {
+                const response = await fetch('https://api.ivao.aero/v2/tracker/whazzup');
+                if (!response.ok) throw new Error('Network response was not ok');
+                const json = await response.json();
+                return json.clients?.pilots || [];
+            } catch (error) {
+                console.error('Error fetching pilot data:', error);
+                return [];
+            }
+        }
+
+        async function fetchMETAR(icao) {
+            try {
+                const response = await fetch("https://api.ivao.aero/v2/tracker/whazzup");
+                if (!response.ok) throw new Error("Failed to fetch METAR");
+                
+                const data = await response.json();
+                const metarData = data?.metar?.[icao] || "No METAR data available.";
+                return metarData;
+            } catch (error) {
+                console.error("Error fetching METAR:", error);
+                return "METAR data unavailable.";
+            }
+        }
+
+        document.getElementById("calculateBtn").addEventListener("click", calculateTOD);
+
+        async function calculateTOD() {
+            const callsign = document.getElementById("callsign").value.trim().toUpperCase();
+            let targetFL = document.getElementById("targetFL").value.replace(/\D/g, ''); // 숫자만 추출
+            const targetAltitude = targetFL * 100;
+
+            if (!callsign || isNaN(targetAltitude)) {
+                alert("Please enter a valid callsign and target flight level.");
+                return;
+            }
+
+            document.getElementById("result").innerHTML = "Fetching data...";
+            document.getElementById("todResult").innerHTML = "";
+            document.getElementById("weather").innerHTML = "";
+
+            const pilotData = await fetchPilotData();
+            const pilot = pilotData.find(p => p.callsign?.toUpperCase() === callsign);
+
+            if (!pilot) {
+                document.getElementById("result").innerHTML = "Pilot data could not be retrieved.";
+                return;
+            }
+
+            const currentAltitude = pilot.lastTrack?.altitude ?? null;
+            const groundSpeed = pilot.lastTrack?.groundSpeed ?? null;
+            const arrivalICAO = pilot.flightPlan?.arrivalId ?? "N/A";
+
+            if (!currentAltitude || !groundSpeed) {
+                document.getElementById("result").innerHTML = "Missing altitude or ground speed.";
+                return;
+            }
+
+            document.getElementById("result").innerHTML = `
+                <p><strong>Callsign:</strong> ${callsign}</p>
+                <p><strong>Aircraft ID:</strong> ${pilot.flightPlan?.aircraftId ?? "N/A"}</p>
+                <p><strong>Altitude:</strong> ${currentAltitude} ft</p>
+                <p><strong>Ground Speed:</strong> ${groundSpeed} kt</p>
+                <p><strong>Arrival ICAO:</strong> ${arrivalICAO}</p>
+            `;
+
+            if (currentAltitude <= targetAltitude) {
+                alert("Current altitude must be higher than target altitude.");
+                return;
+            }
+
+            const altitudeDiff = currentAltitude - targetAltitude;
+
+            let todDistance;
+            const selectedMethod = document.querySelector('input[name="calcMethod"]:checked').value;
+
+            if (selectedMethod === "threeToOne") {
+                // 3:1 rule
+                todDistance = (altitudeDiff / 1000) * 3;
+        } else {
+            // GS 기반 기존 공식
+            todDistance = altitudeDiff / (groundSpeed / 2);
+        }
+            document.getElementById("todResult").innerHTML =
+                `<p><strong>Top of Descent Distance:</strong> ${todDistance.toFixed(1)} NM (to FL${targetFL})</p>
+                 <p><em>Method: ${selectedMethod === "threeToOne" ? "3:1 Rule" : "Ground Speed Based"}</em></p>`;
+
+            if (arrivalICAO !== "N/A") {
+                const metarData = await fetchMETAR(arrivalICAO);
+                document.getElementById("weather").innerHTML = `<p><strong>METAR:</strong> ${metarData}</p>`;
+            }
+        }
+    </script>
+</body>
+</html>
